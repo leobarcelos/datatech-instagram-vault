@@ -1,0 +1,8 @@
+DataTech Instagram Vault 0.1.0 — Patch 1
+
+Change:
+- Posts already organized in at least one DTIV Collection are shown with a fade in Saved.
+- The neon-red selection border still appears when selected.
+- The Saved grid refreshes immediately after Add to Collection.
+
+This patch does not alter or delete the SQLite database, Library, Saved index, Queue, Collections, thumbnails, or other data stored in AppData.

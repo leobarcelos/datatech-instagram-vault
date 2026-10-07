@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Build
+build/
+dist/
+*.spec
+
+# IDE
+.vscode/
+.idea/
+
+# DTIV runtime
+.dtiv-data/
+Data/
+Database/
+Library/
+Thumbnails/
+Cache/
+Imports/
+Logs/
+Backups/
+*.sqlite
+*.sqlite3
+
+# Secrets / session data
+BrowserProfile/
+.cookies*
+*.session
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

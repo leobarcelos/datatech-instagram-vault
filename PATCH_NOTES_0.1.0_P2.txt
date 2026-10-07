@@ -1,0 +1,9 @@
+DataTech Instagram Vault 0.1.0 — Patch 2 incorporated
+
+Includes Patch 1:
+- Fade for Saved posts already organized in DTIV Collections.
+
+Includes Patch 2:
+- Automatic cleanup of stale Library entries after archived media is moved/removed externally.
+- Refresh / Clean Missing button.
+- Saved references and Collections are preserved; posts return to downloadable state.
