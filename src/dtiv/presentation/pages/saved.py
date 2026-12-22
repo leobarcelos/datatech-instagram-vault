@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSize, Qt, QThread, QUrl
-from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -12,10 +12,13 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QSpinBox,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +28,26 @@ from dtiv.application.download_destination import DownloadDestinationService
 from dtiv.application.saved_service import SavedCollectionRow, SavedRow, SavedService
 from dtiv.connectors.instagram_saved import InstagramSavedConnector
 from dtiv.workers.saved_worker import SavedSyncWorker
+from dtiv.presentation.saved_preview import SavedPreviewDialog
+
+
+class _CheckedCardDelegate(QStyledItemDelegate):
+    """Paint an explicit DTIV neon border around checked Saved cards.
+
+    Checkbox state is the source of truth for batch selection; QListWidget's
+    native selection model is intentionally disabled so checking a new card
+    never clears cards that were checked previously.
+    """
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        if index.data(Qt.CheckStateRole) == Qt.Checked:
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor("#FF1744"), 3))
+            painter.drawRoundedRect(option.rect.adjusted(2, 2, -2, -2), 10, 10)
+            painter.restore()
 
 
 class SavedPage(QWidget):
@@ -35,7 +58,8 @@ class SavedPage(QWidget):
     ROLE_ARCHIVED = Qt.UserRole + 4
     ROLE_IN_DTIV_COLLECTION = Qt.UserRole + 5
 
-    BATCH_SIZE = 200
+    BATCH_SIZE = 50
+    PAGE_SIZE = 50
 
     def __init__(
         self,
@@ -60,12 +84,14 @@ class SavedPage(QWidget):
         self.visible_rows: list[SavedRow] = []
         self.collections: list[SavedCollectionRow] = []
         self._page_index = 0
+        self._page_count = 1
         self._thread: QThread | None = None
         self._worker: SavedSyncWorker | None = None
         self._sync_is_continuation = False
         self._network = QNetworkAccessManager(self)
         self._network.finished.connect(self._thumbnail_finished)
         self._pending_replies: dict[QNetworkReply, QListWidgetItem] = {}
+        self._rendering_items = False
 
         outer = QVBoxLayout(self)
         title = QLabel("Saved")
@@ -74,16 +100,16 @@ class SavedPage(QWidget):
 
         note = QLabel(
             "Instagram Saved and references saved directly in DTIV live here without requiring an original download. "
-            "Instagram indexing is incremental in batches of 200 posts."
+            "Instagram indexing uses 50-post checkpoints. The local Saved gallery is paginated in pages of 50."
         )
         note.setObjectName("mutedText")
         note.setWordWrap(True)
         outer.addWidget(note)
 
         sync_row = QHBoxLayout()
-        self.sync_button = QPushButton("Sync First 200")
+        self.sync_button = QPushButton("Sync First 50")
         self.sync_button.setProperty("role", "accentOutline")
-        self.sync_next_button = QPushButton("Load Next 200 from Instagram")
+        self.sync_next_button = QPushButton("Sync Next 50")
         self.refresh_button = QPushButton("Refresh View")
         self.sync_status = QLabel("Not synced yet")
         self.sync_status.setObjectName("mutedText")
@@ -98,12 +124,34 @@ class SavedPage(QWidget):
         self.collection_filter = QComboBox()
         self.collection_filter.setMinimumWidth(240)
         filter_row.addWidget(self.collection_filter)
+        filter_row.addWidget(QLabel("DTIV Collection:"))
+        self.dtiv_collection_filter = QComboBox()
+        self.dtiv_collection_filter.setMinimumWidth(200)
+        filter_row.addWidget(self.dtiv_collection_filter)
         filter_row.addWidget(QLabel("Status:"))
         self.archive_filter = QComboBox()
         self.archive_filter.addItem("All", "all")
         self.archive_filter.addItem("Not downloaded", "pending")
         self.archive_filter.addItem("Archived", "archived")
         filter_row.addWidget(self.archive_filter)
+        filter_row.addWidget(QLabel("Type:"))
+        self.media_filter = QComboBox()
+        self.media_filter.addItem("All media", "all")
+        self.media_filter.addItem("Images", "image")
+        self.media_filter.addItem("Videos", "video")
+        self.media_filter.addItem("Carousels", "carousel")
+        filter_row.addWidget(self.media_filter)
+        filter_row.addWidget(QLabel("Sort:"))
+        self.sort_filter = QComboBox()
+        self.sort_filter.addItem("Newest indexed", "newest")
+        self.sort_filter.addItem("Oldest indexed", "oldest")
+        self.sort_filter.addItem("Username A–Z", "username")
+        filter_row.addWidget(self.sort_filter)
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("Search username or shortcode…")
+        self.search_box.setClearButtonEnabled(True)
+        self.search_box.setMinimumWidth(220)
+        filter_row.addWidget(self.search_box)
         filter_row.addStretch(1)
         self.summary = QLabel("0 saved")
         self.summary.setObjectName("summaryText")
@@ -115,7 +163,8 @@ class SavedPage(QWidget):
         self.grid.setViewMode(QListWidget.IconMode)
         self.grid.setResizeMode(QListWidget.Adjust)
         self.grid.setMovement(QListWidget.Static)
-        self.grid.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.grid.setSelectionMode(QAbstractItemView.NoSelection)
+        self.grid.setItemDelegate(_CheckedCardDelegate(self.grid))
         self.grid.setIconSize(QSize(176, 176))
         self.grid.setGridSize(QSize(220, 260))
         self.grid.setWordWrap(True)
@@ -124,17 +173,31 @@ class SavedPage(QWidget):
 
         actions = QHBoxLayout()
         self.select_all_button = QPushButton("Select All Visible")
+        self.invert_button = QPushButton("Invert Selection")
         self.clear_button = QPushButton("Clear Selection")
-        self.previous_page_button = QPushButton("Previous 200")
-        self.next_page_button = QPushButton("Next 200")
+        self.selection_summary = QLabel("0 selected")
+        self.selection_summary.setObjectName("summaryText")
+        self.previous_page_button = QPushButton("Previous")
+        self.page_label = QLabel("Page 1 of 1")
+        self.page_label.setObjectName("mutedText")
+        self.page_jump = QSpinBox()
+        self.page_jump.setMinimum(1)
+        self.page_jump.setMaximum(1)
+        self.page_jump.setPrefix("Page ")
+        self.page_jump.setMaximumWidth(110)
+        self.next_page_button = QPushButton("Next")
         self.add_collection_button = QPushButton("Add to Collection…")
         self.add_collection_button.setProperty("role", "accentOutline")
         self.download_to_button = QPushButton("Download To…")
         self.download_button = QPushButton("Download Selected")
         self.download_button.setProperty("role", "primary")
         actions.addWidget(self.select_all_button)
+        actions.addWidget(self.invert_button)
         actions.addWidget(self.clear_button)
+        actions.addWidget(self.selection_summary)
         actions.addWidget(self.previous_page_button)
+        actions.addWidget(self.page_label)
+        actions.addWidget(self.page_jump)
         actions.addWidget(self.next_page_button)
         actions.addStretch(1)
         actions.addWidget(self.add_collection_button)
@@ -146,14 +209,22 @@ class SavedPage(QWidget):
         self.sync_next_button.clicked.connect(self._sync_next_batch)
         self.refresh_button.clicked.connect(self.refresh)
         self.collection_filter.currentIndexChanged.connect(self._filters_changed)
+        self.dtiv_collection_filter.currentIndexChanged.connect(self._filters_changed)
         self.archive_filter.currentIndexChanged.connect(self._filters_changed)
-        self.select_all_button.clicked.connect(self.grid.selectAll)
-        self.clear_button.clicked.connect(self.grid.clearSelection)
+        self.media_filter.currentIndexChanged.connect(self._filters_changed)
+        self.sort_filter.currentIndexChanged.connect(self._filters_changed)
+        self.search_box.textChanged.connect(self._filters_changed)
+        self.select_all_button.clicked.connect(self._select_all_visible)
+        self.invert_button.clicked.connect(self._invert_selection)
+        self.clear_button.clicked.connect(self._clear_selection)
+        self.grid.itemChanged.connect(self._check_state_changed)
         self.previous_page_button.clicked.connect(self._previous_page)
         self.next_page_button.clicked.connect(self._next_page)
+        self.page_jump.valueChanged.connect(self._jump_to_page)
         self.add_collection_button.clicked.connect(self._add_selected_to_collection)
         self.download_to_button.clicked.connect(self._download_selected_to)
         self.download_button.clicked.connect(self._download_selected)
+        self.grid.itemDoubleClicked.connect(self._open_preview)
 
         self.refresh()
 
@@ -170,6 +241,19 @@ class SavedPage(QWidget):
                 selected_index = index
         self.collection_filter.setCurrentIndex(selected_index)
         self.collection_filter.blockSignals(False)
+
+        current_dtiv = self.dtiv_collection_filter.currentData() if self.dtiv_collection_filter.count() else None
+        dtiv_collections = self.collection_service.list_collections()
+        self.dtiv_collection_filter.blockSignals(True)
+        self.dtiv_collection_filter.clear()
+        self.dtiv_collection_filter.addItem("All DTIV Collections", None)
+        dtiv_selected_index = 0
+        for index, collection in enumerate(dtiv_collections, start=1):
+            self.dtiv_collection_filter.addItem(f"{collection.name} ({collection.post_count})", collection.id)
+            if collection.id == current_dtiv:
+                dtiv_selected_index = index
+        self.dtiv_collection_filter.setCurrentIndex(dtiv_selected_index)
+        self.dtiv_collection_filter.blockSignals(False)
         if not preserve_page:
             self._page_index = 0
         self._render()
@@ -185,30 +269,52 @@ class SavedPage(QWidget):
             self._render()
 
     def _next_page(self):
-        if (self._page_index + 1) * self.BATCH_SIZE < len(self.rows):
+        if self._page_index + 1 < self._page_count:
             self._page_index += 1
+            self._render()
+
+    def _jump_to_page(self, page_number: int):
+        target = max(0, int(page_number) - 1)
+        if target != self._page_index:
+            self._page_index = target
             self._render()
 
     def _render(self):
         collection_id = self.collection_filter.currentData()
+        dtiv_collection_id = self.dtiv_collection_filter.currentData()
         archive_filter = self.archive_filter.currentData() or "all"
-        self.rows = self.service.list_saved(collection_id=collection_id, archive_filter=archive_filter)
-
-        max_page = max(0, (len(self.rows) - 1) // self.BATCH_SIZE) if self.rows else 0
-        self._page_index = min(self._page_index, max_page)
-        start = self._page_index * self.BATCH_SIZE
-        end = min(start + self.BATCH_SIZE, len(self.rows))
-        self.visible_rows = self.rows[start:end]
+        search_text = self.search_box.text()
+        media_type = self.media_filter.currentData() or "all"
+        sort_by = self.sort_filter.currentData() or "newest"
+        total = self.service.count_saved(collection_id=collection_id, dtiv_collection_id=dtiv_collection_id, archive_filter=archive_filter, search_text=search_text, media_type=media_type)
+        self._page_count = max(1, (total + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
+        self._page_index = min(self._page_index, self._page_count - 1)
+        start = self._page_index * self.PAGE_SIZE
+        self.visible_rows = self.service.list_saved_page(
+            offset=start,
+            limit=self.PAGE_SIZE,
+            collection_id=collection_id,
+            dtiv_collection_id=dtiv_collection_id,
+            archive_filter=archive_filter,
+            search_text=search_text,
+            media_type=media_type,
+            sort_by=sort_by,
+        )
+        self.rows = self.visible_rows
+        end = start + len(self.visible_rows)
 
         for reply in list(self._pending_replies):
             reply.abort()
         self._pending_replies.clear()
+        self._rendering_items = True
         self.grid.clear()
         for row in self.visible_rows:
             state = "ARCHIVED" if row.archived else "SAVED"
             kind = "Carousel" if row.media_type == "carousel" else row.media_type.title()
             text = f"@{row.username}\n{kind} · {row.media_count}\n[{state} · {row.source_label}]"
             item = QListWidgetItem(text)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Unchecked)
             item.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
             item.setData(self.ROLE_POST_ID, row.post_id)
             item.setData(self.ROLE_PERMALINK, row.permalink)
@@ -221,21 +327,28 @@ class SavedPage(QWidget):
                 item.setToolTip("Already organized in a DTIV Collection.")
             self.grid.addItem(item)
             self._load_thumbnail(item, row)
+        self._rendering_items = False
 
-        archived = sum(1 for row in self.rows if row.archived)
-        if self.rows:
+        archived_total = self.service.count_saved(collection_id=collection_id, dtiv_collection_id=dtiv_collection_id, archive_filter="archived", search_text=search_text, media_type=media_type)
+        if total:
             shown_range = f"{start + 1}-{end}"
         else:
             shown_range = "0"
         self.summary.setText(
-            f"{shown_range} of {len(self.rows)} matched · {archived} archived"
+            f"{shown_range} of {total} matched · {archived_total} archived"
         )
+        self.page_label.setText(f"Page {self._page_index + 1} of {self._page_count}")
+        self.page_jump.blockSignals(True)
+        self.page_jump.setMaximum(self._page_count)
+        self.page_jump.setValue(self._page_index + 1)
+        self.page_jump.blockSignals(False)
         self.previous_page_button.setEnabled(self._page_index > 0)
-        self.next_page_button.setEnabled(end < len(self.rows))
+        self.next_page_button.setEnabled(self._page_index + 1 < self._page_count)
         enabled = bool(self.visible_rows)
-        self.download_button.setEnabled(enabled)
-        self.download_to_button.setEnabled(enabled)
-        self.add_collection_button.setEnabled(enabled)
+        self.select_all_button.setEnabled(enabled)
+        self.invert_button.setEnabled(enabled)
+        self.clear_button.setEnabled(enabled)
+        self._update_selection_state()
 
     def _placeholder_icon(self, media_type: str) -> QIcon:
         pixmap = QPixmap(176, 176)
@@ -303,7 +416,7 @@ class SavedPage(QWidget):
             QMessageBox.information(self, "DTIV Saved", "The indexed Instagram Saved feed has already reached its end.")
             return
         if not state.next_cursor:
-            QMessageBox.information(self, "DTIV Saved", "Sync the first 200 posts before loading the next batch.")
+            QMessageBox.information(self, "DTIV Saved", "Sync the first 50 posts before loading the next checkpoint.")
             return
         self._start_sync(start_cursor=state.next_cursor, continuation=True)
 
@@ -313,7 +426,7 @@ class SavedPage(QWidget):
         self._sync_is_continuation = continuation
         self.sync_button.setEnabled(False)
         self.sync_next_button.setEnabled(False)
-        self.sync_status.setText("Loading next 200…" if continuation else "Syncing first 200…")
+        self.sync_status.setText("Syncing next 50…" if continuation else "Syncing first 50…")
 
         self._thread = QThread(self)
         self._worker = SavedSyncWorker(
@@ -349,13 +462,13 @@ class SavedPage(QWidget):
         self.sync_status.setText(message)
         self.refresh(preserve_page=not self._sync_is_continuation)
         if self._sync_is_continuation:
-            # Show the newest local page if the newly indexed batch extended the list.
-            self.rows = self.service.list_saved(
+            # Move to the last local page after a newly indexed checkpoint.
+            total = self.service.count_saved(
                 collection_id=self.collection_filter.currentData(),
                 archive_filter=self.archive_filter.currentData() or "all",
             )
-            if self.rows:
-                self._page_index = max(0, (len(self.rows) - 1) // self.BATCH_SIZE)
+            if total:
+                self._page_index = max(0, (total - 1) // self.PAGE_SIZE)
                 self._render()
         self._update_sync_controls()
 
@@ -383,8 +496,69 @@ class SavedPage(QWidget):
         else:
             self.sync_next_button.setToolTip("")
 
+
+    def _open_preview(self, item: QListWidgetItem):
+        post_id = int(item.data(self.ROLE_POST_ID))
+        start_index = next(
+            (index for index, row in enumerate(self.visible_rows) if row.post_id == post_id),
+            0,
+        )
+        dialog = SavedPreviewDialog(
+            self.visible_rows,
+            self.thumbnail_root,
+            start_index,
+            self,
+        )
+        dialog.exec()
+
+    def _checked_items(self) -> list[QListWidgetItem]:
+        return [
+            self.grid.item(index)
+            for index in range(self.grid.count())
+            if self.grid.item(index).checkState() == Qt.Checked
+        ]
+
     def _selected_post_ids(self) -> list[int]:
-        return [int(item.data(self.ROLE_POST_ID)) for item in self.grid.selectedItems()]
+        return [int(item.data(self.ROLE_POST_ID)) for item in self._checked_items()]
+
+    def _check_state_changed(self, _item: QListWidgetItem):
+        if self._rendering_items:
+            return
+        self._update_selection_state()
+        self.grid.viewport().update()
+
+    def _select_all_visible(self):
+        self._rendering_items = True
+        for index in range(self.grid.count()):
+            self.grid.item(index).setCheckState(Qt.Checked)
+        self._rendering_items = False
+        self._update_selection_state()
+        self.grid.viewport().update()
+
+    def _invert_selection(self):
+        self._rendering_items = True
+        for index in range(self.grid.count()):
+            item = self.grid.item(index)
+            item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
+        self._rendering_items = False
+        self._update_selection_state()
+        self.grid.viewport().update()
+
+    def _clear_selection(self):
+        self._rendering_items = True
+        for index in range(self.grid.count()):
+            self.grid.item(index).setCheckState(Qt.Unchecked)
+        self._rendering_items = False
+        self._update_selection_state()
+        self.grid.viewport().update()
+
+    def _update_selection_state(self):
+        count = len(self._checked_items())
+        self.selection_summary.setText(f"{count} selected")
+        has_selection = count > 0
+        self.download_button.setEnabled(has_selection)
+        self.download_to_button.setEnabled(has_selection)
+        self.add_collection_button.setEnabled(has_selection)
 
     def _add_selected_to_collection(self):
         post_ids = self._selected_post_ids()
@@ -421,7 +595,7 @@ class SavedPage(QWidget):
         self.on_collections_changed()
 
     def _download_selected_to(self):
-        selected = self.grid.selectedItems()
+        selected = self._checked_items()
         if not selected:
             return
         folder = QFileDialog.getExistingDirectory(
@@ -437,7 +611,7 @@ class SavedPage(QWidget):
         self._queue_selected(self.destination_service.effective_root())
 
     def _queue_selected(self, destination_root: Path):
-        selected = self.grid.selectedItems()
+        selected = self._checked_items()
         if not selected:
             return
         queued = 0

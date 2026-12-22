@@ -124,6 +124,22 @@ class QueueService:
             job.error_message = None
             return True
 
+    def retry_all_failed(self) -> int:
+        """Requeue every failed job without duplicating Queue rows."""
+        changed = 0
+        with self.db.session() as session:
+            jobs = session.scalars(
+                select(DownloadJob).where(DownloadJob.status == "FAILED")
+            ).all()
+            for job in jobs:
+                job.status = "QUEUED"
+                job.started_at = None
+                job.finished_at = None
+                job.error_code = None
+                job.error_message = None
+                changed += 1
+        return changed
+
     def process_job(self, job_id: int, status_callback: Callable[[str], None] | None = None):
         with self.db.session() as session:
             job = session.get(DownloadJob, job_id)

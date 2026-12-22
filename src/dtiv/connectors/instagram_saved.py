@@ -10,7 +10,7 @@ import requests
 
 from dtiv.connectors.session import BrowserSessionConfig
 from dtiv.domain.errors import ExtractorError
-from dtiv.domain.saved import RemoteInstagramCollection, RemoteSavedPost, SavedSyncPayload
+from dtiv.domain.saved import RemoteInstagramCollection, RemoteSavedMedia, RemoteSavedPost, SavedSyncPayload
 
 
 class InstagramSavedConnector:
@@ -290,7 +290,24 @@ class InstagramSavedConnector:
         else:
             media_type = "image"
 
-        preview_url = cls._preview_url(media)
+        remote_media: list[RemoteSavedMedia] = []
+        for position, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                continue
+            item_has_video = bool(item.get("video_versions"))
+            item_type = "video" if item_has_video else "image"
+            item_preview = cls._preview_url(item)
+            item_media_url = cls._video_url(item) if item_has_video else item_preview
+            remote_media.append(
+                RemoteSavedMedia(
+                    position=position,
+                    media_type=item_type,
+                    preview_url=item_preview,
+                    media_url=item_media_url,
+                )
+            )
+
+        preview_url = remote_media[0].preview_url if remote_media else cls._preview_url(media)
         collection_ids = media.get("saved_collection_ids") or []
         if not isinstance(collection_ids, (list, tuple)):
             collection_ids = []
@@ -315,8 +332,18 @@ class InstagramSavedConnector:
             media_type=media_type,
             media_count=media_count,
             collection_ids=collection_ids,
+            media_items=tuple(remote_media),
             published_at=published_at,
         )
+
+    @staticmethod
+    def _video_url(media: dict) -> str | None:
+        versions = media.get("video_versions") or []
+        if versions and isinstance(versions[0], dict):
+            url = versions[0].get("url")
+            if url:
+                return str(url)
+        return None
 
     @staticmethod
     def _preview_url(media: dict) -> str | None:

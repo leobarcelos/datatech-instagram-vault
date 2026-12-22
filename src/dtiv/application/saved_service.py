@@ -2,19 +2,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, or_
 from sqlalchemy.orm import selectinload
 
 from dtiv.domain.media import NormalizedPost
+from dtiv.application.media_view import MediaViewItem
 from dtiv.domain.saved import SavedSyncPayload
 from dtiv.infrastructure.database import Database
 from dtiv.infrastructure.models import (
     InstagramCollection,
     Post,
     SavedItem,
+    SavedRemoteMedia,
     SavedSource,
     SavedSyncState,
     post_instagram_collection,
+    post_dtiv_collection,
     utcnow,
 )
 
@@ -43,6 +46,7 @@ class SavedRow:
     from_instagram: bool
     from_dtiv: bool
     in_dtiv_collection: bool
+    media_items: tuple[MediaViewItem, ...]
 
     @property
     def source_label(self) -> str:
@@ -142,6 +146,8 @@ class SavedService:
                     selectinload(Post.instagram_collections),
                     selectinload(Post.dtiv_collections),
                     selectinload(Post.saved_item),
+                    selectinload(Post.media),
+                    selectinload(Post.remote_media),
                 )
                 .where(Post.id == post_id)
             )
@@ -231,6 +237,19 @@ class SavedService:
                     saved.status = "SAVED"
                     saved.last_seen_at = now
 
+                session.execute(delete(SavedRemoteMedia).where(SavedRemoteMedia.post_id == post.id))
+                for remote_item in remote.media_items:
+                    session.add(
+                        SavedRemoteMedia(
+                            post_id=post.id,
+                            position=remote_item.position,
+                            media_type=remote_item.media_type,
+                            preview_url=remote_item.preview_url,
+                            media_url=remote_item.media_url,
+                            updated_at=now,
+                        )
+                    )
+
                 source = self._get_or_create_source(session, post.id)
                 source.from_instagram = True
                 source.updated_at = now
@@ -316,49 +335,105 @@ class SavedService:
                 for row in rows
             ]
 
+    def _saved_filters(self, stmt, *, collection_id: int | None, dtiv_collection_id: int | None = None, archive_filter: str, search_text: str = "", media_type: str = "all"):
+        stmt = stmt.join(SavedItem, SavedItem.post_id == Post.id).where(SavedItem.status == "SAVED")
+        if collection_id is not None:
+            stmt = stmt.join(post_instagram_collection).where(
+                post_instagram_collection.c.collection_id == collection_id
+            )
+        if dtiv_collection_id is not None:
+            stmt = stmt.join(post_dtiv_collection).where(
+                post_dtiv_collection.c.collection_id == dtiv_collection_id
+            )
+        if archive_filter == "archived":
+            stmt = stmt.where(Post.archived.is_(True))
+        elif archive_filter == "pending":
+            stmt = stmt.where(Post.archived.is_(False))
+        query = search_text.strip().lower()
+        if query:
+            like = f"%{query}%"
+            stmt = stmt.where(or_(func.lower(Post.username).like(like), func.lower(Post.shortcode).like(like)))
+        if media_type and media_type != "all":
+            stmt = stmt.where(SavedItem.remote_media_type == media_type)
+        return stmt
+
+    def count_saved(
+        self,
+        *,
+        collection_id: int | None = None,
+        dtiv_collection_id: int | None = None,
+        archive_filter: str = "all",
+        search_text: str = "",
+        media_type: str = "all",
+    ) -> int:
+        with self.db.session() as session:
+            stmt = select(func.count(func.distinct(Post.id)))
+            stmt = self._saved_filters(
+                stmt, collection_id=collection_id, dtiv_collection_id=dtiv_collection_id, archive_filter=archive_filter, search_text=search_text, media_type=media_type
+            )
+            return int(session.scalar(stmt) or 0)
+
+    def list_saved_page(
+        self,
+        *,
+        offset: int = 0,
+        limit: int = 50,
+        collection_id: int | None = None,
+        dtiv_collection_id: int | None = None,
+        archive_filter: str = "all",
+        search_text: str = "",
+        media_type: str = "all",
+        sort_by: str = "newest",
+    ) -> list[SavedRow]:
+        offset = max(0, int(offset))
+        limit = max(1, int(limit))
+        with self.db.session() as session:
+            stmt = select(Post).options(
+                selectinload(Post.instagram_collections),
+                selectinload(Post.dtiv_collections),
+                selectinload(Post.saved_item),
+                selectinload(Post.media),
+                selectinload(Post.remote_media),
+            )
+            stmt = self._saved_filters(
+                stmt, collection_id=collection_id, dtiv_collection_id=dtiv_collection_id, archive_filter=archive_filter, search_text=search_text, media_type=media_type
+            )
+            if sort_by == "oldest":
+                order = (SavedItem.last_seen_at.asc(), Post.id.asc())
+            elif sort_by == "username":
+                order = (func.lower(Post.username).asc(), SavedItem.last_seen_at.desc())
+            else:
+                order = (SavedItem.last_seen_at.desc(), Post.id.desc())
+            stmt = stmt.order_by(*order).offset(offset).limit(limit)
+            posts = session.scalars(stmt).unique().all()
+            post_ids = [post.id for post in posts]
+            if post_ids:
+                source_rows = session.scalars(
+                    select(SavedSource).where(SavedSource.post_id.in_(post_ids))
+                ).all()
+                source_map = {row.post_id: row for row in source_rows}
+            else:
+                source_map = {}
+            return [self._to_saved_row(post, source_map.get(post.id)) for post in posts if post.saved_item]
+
     def list_saved(
         self,
         *,
         collection_id: int | None = None,
         archive_filter: str = "all",
     ) -> list[SavedRow]:
-        with self.db.session() as session:
-            stmt = (
-                select(Post)
-                .join(SavedItem, SavedItem.post_id == Post.id)
-                .options(
-                    selectinload(Post.instagram_collections),
-                    selectinload(Post.dtiv_collections),
-                    selectinload(Post.saved_item),
-                )
-                .where(SavedItem.status == "SAVED")
-                .order_by(SavedItem.last_seen_at.desc())
-            )
-            if collection_id is not None:
-                stmt = stmt.join(post_instagram_collection).where(
-                    post_instagram_collection.c.collection_id == collection_id
-                )
-            if archive_filter == "archived":
-                stmt = stmt.where(Post.archived.is_(True))
-            elif archive_filter == "pending":
-                stmt = stmt.where(Post.archived.is_(False))
-
-            posts = session.scalars(stmt).unique().all()
-            source_map = {
-                row.post_id: row for row in session.scalars(select(SavedSource)).all()
-            }
-            result: list[SavedRow] = []
-            for post in posts:
-                saved = post.saved_item
-                if saved is None:
-                    continue
-                source = source_map.get(post.id)
-                result.append(self._to_saved_row(post, source))
-            return result
+        # Compatibility helper for callers that still need the complete local set.
+        return self.list_saved_page(
+            offset=0,
+            limit=max(1, self.count_saved(collection_id=collection_id, archive_filter=archive_filter)),
+            collection_id=collection_id,
+            archive_filter=archive_filter,
+        )
 
     def counts(self) -> tuple[int, int]:
-        rows = self.list_saved()
-        return len(rows), sum(1 for row in rows if row.archived)
+        total = self.count_saved()
+        archived = self.count_saved(archive_filter="archived")
+        return total, archived
 
     @staticmethod
     def _get_or_create_source(session, post_id: int, *, assume_instagram: bool = False) -> SavedSource:
@@ -383,6 +458,35 @@ class SavedService:
         # Instagram-originated until a source record is materialized.
         from_instagram = True if source is None else bool(source.from_instagram)
         from_dtiv = False if source is None else bool(source.from_dtiv)
+        local_media = sorted(post.media, key=lambda value: value.position)
+        if local_media:
+            media_items = tuple(
+                MediaViewItem(
+                    position=value.position,
+                    media_type=value.media_type,
+                    local_path=value.local_path,
+                )
+                for value in local_media
+            )
+        else:
+            remote_media = sorted(post.remote_media, key=lambda value: value.position)
+            media_items = tuple(
+                MediaViewItem(
+                    position=value.position,
+                    media_type=value.media_type,
+                    preview_url=value.preview_url,
+                    media_url=value.media_url,
+                )
+                for value in remote_media
+            )
+            if not media_items and saved.preview_url:
+                media_items = (
+                    MediaViewItem(
+                        position=1,
+                        media_type="video" if saved.remote_media_type in {"video", "reel"} else "image",
+                        preview_url=saved.preview_url,
+                    ),
+                )
         return SavedRow(
             post_id=post.id,
             username=post.username,
@@ -398,4 +502,5 @@ class SavedService:
             from_instagram=from_instagram,
             from_dtiv=from_dtiv,
             in_dtiv_collection=bool(post.dtiv_collections),
+            media_items=media_items,
         )

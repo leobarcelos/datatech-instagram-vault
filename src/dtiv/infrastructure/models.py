@@ -56,6 +56,9 @@ class Post(Base):
     saved_item: Mapped[Optional["SavedItem"]] = relationship(
         back_populates="post", cascade="all, delete-orphan", uselist=False
     )
+    remote_media: Mapped[list["SavedRemoteMedia"]] = relationship(
+        back_populates="post", cascade="all, delete-orphan"
+    )
 
 
 class MediaItem(Base):
@@ -106,6 +109,21 @@ class SavedItem(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     post: Mapped[Post] = relationship(back_populates="saved_item")
+
+
+class SavedRemoteMedia(Base):
+    __tablename__ = "saved_remote_media"
+    __table_args__ = (UniqueConstraint("post_id", "position", name="uq_saved_remote_media_post_position"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    post_id: Mapped[int] = mapped_column(ForeignKey("posts.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    media_type: Mapped[str] = mapped_column(String(32), default="image")
+    preview_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    media_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    post: Mapped[Post] = relationship(back_populates="remote_media")
 
 
 class SavedSource(Base):

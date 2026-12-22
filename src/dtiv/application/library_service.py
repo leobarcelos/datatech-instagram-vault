@@ -6,6 +6,7 @@ from pathlib import Path
 from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
+from dtiv.application.media_view import MediaViewItem
 from dtiv.infrastructure.database import Database
 from dtiv.infrastructure.models import LibraryItem, MediaItem, Post
 
@@ -31,6 +32,21 @@ class LibraryRow:
     media_count: int
     media_types: tuple[str, ...]
     media_paths: tuple[str, ...]
+    dtiv_collection_ids: tuple[int, ...]
+    dtiv_collection_names: tuple[str, ...]
+
+    @property
+    def media_items(self) -> tuple[MediaViewItem, ...]:
+        return tuple(
+            MediaViewItem(
+                position=index,
+                media_type=media_type,
+                local_path=media_path,
+            )
+            for index, (media_type, media_path) in enumerate(
+                zip(self.media_types, self.media_paths), start=1
+            )
+        )
 
     @property
     def media_summary(self) -> str:
@@ -79,7 +95,7 @@ class LibraryService:
             rows = session.execute(
                 select(Post, LibraryItem)
                 .join(LibraryItem, LibraryItem.post_id == Post.id)
-                .options(selectinload(Post.media))
+                .options(selectinload(Post.media), selectinload(Post.dtiv_collections))
                 .order_by(LibraryItem.archived_at.desc())
             ).all()
 
@@ -109,7 +125,7 @@ class LibraryService:
             rows = session.execute(
                 select(Post, LibraryItem)
                 .join(LibraryItem, LibraryItem.post_id == Post.id)
-                .options(selectinload(Post.media))
+                .options(selectinload(Post.media), selectinload(Post.dtiv_collections))
                 .order_by(LibraryItem.archived_at.desc())
             ).all()
             result: list[LibraryRow] = []
@@ -128,6 +144,8 @@ class LibraryService:
                         media_count=len(media),
                         media_types=tuple(value.media_type for value in media),
                         media_paths=tuple(value.local_path for value in media),
+                        dtiv_collection_ids=tuple(value.id for value in post.dtiv_collections),
+                        dtiv_collection_names=tuple(value.name for value in post.dtiv_collections),
                     )
                 )
             return result

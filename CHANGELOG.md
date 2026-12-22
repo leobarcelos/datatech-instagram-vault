@@ -1,5 +1,141 @@
 # Changelog
 
+## 0.2.0-test.4 — Collection Filtering, Device Control & Release Readiness
+
+- Added DTIV Collection filtering to Saved and Library.
+- Added per-device Mobile Access visibility and individual revocation.
+- Updated current institutional credits to DataTech Labs.
+- Added formal v0.2.0 release-candidate checklist and scope completion notes.
+- No database migration required.
+
+
+## 0.2.0-test.3 — Discovery, Recovery & Release Hardening
+
+- Added Bonjour/mDNS advertisement for Mobile Access (`_dtiv._tcp.local.`), while keeping the API usable if discovery is unavailable.
+- Added Media Viewer fullscreen mode (`F`), plus Home/End shortcuts for first/last media in a carousel.
+- Queue pause state now persists across DTIV restarts, and **Retry All Failed** can requeue failed jobs in one action.
+- Hardened Windows in-place updates: the installer stops only DTIV Python processes from the registered install folder and removes stale installed files while preserving the virtual environment and all user data.
+- Added Saved and Library sort controls (newest/oldest/username) while preserving Saved's 50-item SQLite pagination.
+- Updated Mobile Access diagnostics to expose Bonjour discovery state separately from API health.
+- No database migration is required.
+
+## 0.2.0-test.2 — Windows Integration & Workflow Polish
+
+- Added a conventional per-user Windows installer under `%LOCALAPPDATA%\Programs\DataTech\DTIV`.
+- Added Desktop and Start Menu shortcuts using the official DTIV icon and a hidden `pythonw` launcher.
+- Registered the install path/version under `HKCU\Software\DataTech\DTIV`.
+- Added a clean uninstaller that removes application files/shortcuts while preserving `%LOCALAPPDATA%\DataTech\DTIV` user data by default.
+- Added global Queue Pause/Resume; an active job may finish, but no next job starts while paused.
+- Added Collections search by username/shortcode plus media-type and Saved/Archived filters.
+- Added exportable diagnostic reports with version, OS, Python, extractors, FFmpeg, database, paths and Mobile Access state.
+- Updated Dashboard / What’s New for the consolidated second five-adjustment test batch.
+
+## 0.2.0-test.1 — Storage, Search & Diagnostics Test Build
+
+- Added Storage / Cache Manager with protected Reference Previews.
+- Added logical primary/external Storage Volumes with online/offline status.
+- Added Queue status filtering and clearer error/retry presentation.
+- Added Saved username/shortcode + media-type search and Library search/type filters.
+- Added runtime Diagnostics for Firefox, gallery-dl, yt-dlp, FFmpeg, database, paths and Mobile Access.
+- Consolidates five roadmap adjustments into one validation build.
+
+## 0.2.0-dev.7 — Explicit Batch Selection
+
+### New
+- Added an explicit checkbox to every Saved card for unambiguous batch selection.
+- Added a live selected-item counter.
+- Added **Invert Selection** alongside **Select All Visible** and **Clear Selection**.
+- Checked cards receive the DTIV neon-red border independently from Qt's native selection model.
+
+### Changed
+- Saved batch actions now use checked cards as their source of truth.
+- **Add to Collection**, **Download To** and **Download Selected** operate only on explicitly checked items.
+- Batch selection is page-local, matching the 50-item Saved pagination model.
+
+### Preserved
+- No database migration is required.
+- Unified Media Viewer, isolated Explore, Saved carousel-child metadata and 50-item sync/pagination are unchanged.
+
+
+## 0.2.0-dev.6 — Unified Media Viewer
+
+### New
+- Replaced the Saved-only lightbox with a unified **Media Viewer** shared by Saved, Collections and Library.
+- Added per-post carousel navigation with explicit `x / y` media counters.
+- Added Previous/Next Post navigation while keeping Left/Right dedicated to media inside the current post.
+- Added inline video playback with play/pause, seek and volume controls for local files and compatible remote video URLs.
+- Double-clicking Library rows now opens the Media Viewer instead of opening the archive folder directly.
+
+### Saved metadata foundation
+- Added `saved_remote_media` to preserve the position, type, preview URL and remote media URL of each Saved carousel item.
+- Instagram Saved sync now stores individual carousel children instead of discarding everything except the cover preview.
+- Archived local media is preferred over remote URLs whenever both are available.
+- Existing Saved posts remain valid; previously indexed carousels need one re-sync before their full child sequence becomes available to the viewer.
+
+### Preserved
+- Explore remains isolated from the main process.
+- Saved synchronization and gallery pagination remain capped at 50 items per batch/page.
+- Viewing media remains non-destructive and never archives a remote post automatically.
+
+
+## 0.2.0-dev.5.1 — Collection Preview Cache Hotfix
+
+- Fixed Collection double-click preview when the visible thumbnail comes from the Saved thumbnail cache.
+- Collection Preview now resolves both Collection and Saved thumbnail caches before falling back to local archived media.
+- No database migration or data changes.
+
+## 0.2.0-dev.5 — Explore Isolation + Collection Preview
+
+### Changed
+- Decoupled **Explore** from the main DTIV process.
+- Qt WebEngine / Chromium is now imported only by the dedicated `dtiv.explore_main` process.
+- Selecting Explore launches the isolated browser process; closing its window releases Chromium memory without closing DTIV.
+- Added lightweight external-queue polling so jobs queued from isolated Explore are picked up by the main Queue controller.
+- Added double-click lightbox preview to **Collections**, reusing the existing DTIV preview surface.
+- Collection preview can use cached Collection thumbnails and local archived image files when available.
+
+### Preserved
+- Carries forward the validated 50-item Saved sync/checkpoint and local pagination behavior from dev.4.
+- No database migration is required.
+
+## 0.2.0-dev.4 — Saved Pagination & Batch Foundation
+
+### Changed
+- Reduced Instagram Saved sync checkpoints from **200 to 50 posts**.
+- Replaced 200-card Saved pages with **50-item pagination** showing range, total and page count.
+- Added direct page-number navigation.
+- Saved now queries only the current local page from SQLite instead of loading every matching Saved row before slicing.
+- Preserved persisted Saved sync cursor/checkpoint semantics.
+- Kept Mobile Access API v1 page-size compatibility for the existing mobile prototype.
+
+### VRE readiness
+- Establishes the 50-item batch/page convention approved for the future Visual Reference Engine pilot.
+- No VRE entities or AI features are introduced in this build.
+
+## 0.2.0-dev.3 — Explore → Save to DTIV
+
+- Added **Explore** as a first-class page in the desktop sidebar.
+- Added an embedded persistent Instagram browser based on Qt WebEngine.
+- DTIV keeps its Explore web session under the local Cache/WebEngine directory, so the user can sign in once and reuse the session.
+- Detects canonical Instagram `/p/`, `/reel/` and legacy `/tv/` post URLs while browsing.
+- Added **Save to DTIV** from the currently open post/Reel; metadata is resolved through the existing authenticated extractor chain and stored as a Saved reference without downloading the original.
+- Added **Add to Queue**, **Download Now** and **Open Original** actions from Explore.
+- DTIV actions stay disabled on generic Explore/profile pages to avoid accidental references.
+- Preserves all Mobile Access functionality introduced in dev.1.
+
+## 0.1.1 — Saved lightbox preview + in-app version history
+
+- Added a large lightbox-style preview for Saved posts.
+- Double-clicking a Saved card opens the preview without changing single-click selection behavior.
+- Previous/Next controls navigate the currently visible Saved page.
+- Left/Right keyboard arrows navigate; Esc closes the preview.
+- Open Original launches the Instagram permalink from the lightbox.
+- The lightbox uses DTIV's cached Saved preview and does not archive/download the original into the Library.
+- Carries forward the 0.1.0 Patch 1 collection fade and Patch 2 Library stale-entry cleanup.
+- DTIV Mobile Companion remains roadmap-only and is not part of this desktop release.
+- Dashboard now includes **What's New** for the current release plus a concise in-app version history covering v0.1.0, Patch 1, Patch 2 and v0.1.1.
+
+
 ## 0.1.0 Patch 2 — Library stale-entry cleanup
 
 - Library now reconciles its database state with the physical archive on refresh/open.
@@ -162,3 +298,12 @@ Local Saved references and 200-item incremental Saved workflow.
 - Added incremental cursor continuation and final-batch regression coverage.
 - Added preview/media-shape metadata coverage for gallery-dl and yt-dlp.
 - **38 automated tests passing.**
+
+## 0.2.0-dev.1 — Mobile Access foundation
+
+- Added optional DTIV Mobile Access server for the Windows Desktop app.
+- Added Settings controls for enable/disable, endpoint, port, pairing code and authorized-device reset.
+- Added token-based local API for Saved, Collections, Library and Queue.
+- Added remote Queue enqueue and Collection assignment actions.
+- Kept Desktop as the single source of truth; no SQLite file sync is exposed.
+- Prepared the protocol boundary for the future DTIV Mobile iPad/iPhone client.

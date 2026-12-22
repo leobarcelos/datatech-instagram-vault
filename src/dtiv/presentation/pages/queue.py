@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
     QLabel,
+    QComboBox,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -29,9 +30,17 @@ class QueuePage(QWidget):
         title.setObjectName("pageTitle")
         layout.addWidget(title)
 
+        filter_row = QHBoxLayout()
         self.summary = QLabel("0 jobs")
         self.summary.setObjectName("summaryText")
-        layout.addWidget(self.summary)
+        filter_row.addWidget(self.summary, 1)
+        filter_row.addWidget(QLabel("Status:"))
+        self.status_filter = QComboBox()
+        for label, value in (("All", "all"), ("Active / pending", "active"), ("Completed", "COMPLETED"), ("Failed", "FAILED"), ("Cancelled", "CANCELLED")):
+            self.status_filter.addItem(label, value)
+        self.status_filter.currentIndexChanged.connect(self.refresh)
+        filter_row.addWidget(self.status_filter)
+        layout.addLayout(filter_row)
 
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["ID", "Status", "Attempts", "Created", "Destination", "URL", "Error"])
@@ -48,16 +57,23 @@ class QueuePage(QWidget):
         self.retry_button.setProperty("role", "accentOutline")
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.setProperty("role", "danger")
+        self.retry_failed_button = QPushButton("Retry All Failed")
+        self.retry_failed_button.setProperty("role", "accentOutline")
+        self.pause_button = QPushButton("Pause Queue")
+        self.pause_button.setProperty("role", "accentOutline")
         self.refresh_button = QPushButton("Refresh")
         actions.addWidget(self.retry_button)
         actions.addWidget(self.cancel_button)
+        actions.addWidget(self.retry_failed_button)
+        actions.addWidget(self.pause_button)
         actions.addWidget(self.refresh_button)
         actions.addStretch(1)
         layout.addLayout(actions)
 
         note = QLabel(
-            "A fila roda automaticamente, um job por vez nesta build. "
-            "Cancelamento durante um download é lógico e pode aguardar o comando atual do extractor terminar."
+            "A fila roda automaticamente, um job por vez. Pause Queue impede o início do próximo job; "
+            "se houver um download em andamento, ele termina antes da pausa efetiva. Cancelamento durante um download "
+            "é lógico e pode aguardar o comando atual do extractor terminar."
         )
         note.setWordWrap(True)
         note.setObjectName("mutedText")
@@ -65,6 +81,8 @@ class QueuePage(QWidget):
 
         self.retry_button.clicked.connect(self._retry)
         self.cancel_button.clicked.connect(self._cancel)
+        self.retry_failed_button.clicked.connect(self._retry_all_failed)
+        self.pause_button.clicked.connect(self._toggle_pause)
         self.refresh_button.clicked.connect(self.refresh)
         self.controller.changed.connect(self.refresh)
         self._set_action_state(None)
@@ -72,7 +90,15 @@ class QueuePage(QWidget):
 
     def refresh(self):
         selected_id = self._selected_row().id if self._selected_row() else None
-        self.rows = self.service.list_jobs()
+        all_rows = self.service.list_jobs()
+        selected_filter = self.status_filter.currentData() if hasattr(self, "status_filter") else "all"
+        if selected_filter == "active":
+            active_states = {"QUEUED", "RESOLVING", "DOWNLOADING", "POSTPROCESSING", "INDEXING"}
+            self.rows = [row for row in all_rows if row.status in active_states]
+        elif selected_filter and selected_filter != "all":
+            self.rows = [row for row in all_rows if row.status == selected_filter]
+        else:
+            self.rows = all_rows
         self.table.setRowCount(len(self.rows))
 
         counts: dict[str, int] = {}
@@ -86,7 +112,7 @@ class QueuePage(QWidget):
                 row.created_at.replace("T", " "),
                 row.destination_root or "DTIV Library",
                 row.source_url,
-                row.error_message or "",
+                (f"{row.error_code}: {row.error_message}" if row.error_code and row.error_message else (row.error_message or row.error_code or "")),
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
@@ -97,10 +123,13 @@ class QueuePage(QWidget):
                 selected_index = row_index
 
         active = sum(counts.get(status, 0) for status in ("QUEUED", "RESOLVING", "DOWNLOADING", "POSTPROCESSING", "INDEXING"))
+        pause_state = " · QUEUE PAUSED" if self.controller.paused else ""
         self.summary.setText(
             f"{len(self.rows)} job(s) · {active} active/pending · "
-            f"{counts.get('COMPLETED', 0)} completed · {counts.get('FAILED', 0)} failed"
+            f"{counts.get('COMPLETED', 0)} completed · {counts.get('FAILED', 0)} failed{pause_state}"
         )
+        self.pause_button.setText("Resume Queue" if self.controller.paused else "Pause Queue")
+        self.retry_failed_button.setEnabled(any(row.status == "FAILED" for row in all_rows))
 
         self.table.resizeColumnToContents(0)
         self.table.resizeColumnToContents(1)
@@ -132,7 +161,26 @@ class QueuePage(QWidget):
             self.cancel_button.setEnabled(False)
             return
         self.retry_button.setEnabled(row.status in {"FAILED", "CANCELLED"})
+        if row.status in {"FAILED", "CANCELLED"}:
+            self.retry_button.setText("Retry Job")
+        else:
+            self.retry_button.setText("Retry")
         self.cancel_button.setEnabled(row.status not in {"COMPLETED", "CANCELLED"})
+
+    def _toggle_pause(self):
+        if self.controller.paused:
+            self.controller.resume()
+        else:
+            self.controller.pause()
+        self.refresh()
+
+    def _retry_all_failed(self):
+        count = self.controller.retry_all_failed()
+        if count:
+            QMessageBox.information(self, "DTIV Queue", f"{count} failed job(s) requeued.")
+        else:
+            QMessageBox.information(self, "DTIV Queue", "There are no failed jobs to retry.")
+        self.refresh()
 
     def _retry(self):
         row = self._selected_row()

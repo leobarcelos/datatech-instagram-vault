@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QComboBox,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from dtiv.application.library_service import LibraryRow, LibraryService
 from dtiv.application.thumbnail_service import ThumbnailService
+from dtiv.presentation.saved_preview import MediaViewerDialog
 
 
 class LibraryPage(QWidget):
@@ -33,6 +36,7 @@ class LibraryPage(QWidget):
         self.service = service
         self.thumbnail_service = thumbnail_service
         self.rows: list[LibraryRow] = []
+        self.all_rows: list[LibraryRow] = []
 
         layout = QVBoxLayout(self)
         title = QLabel("Library")
@@ -51,6 +55,35 @@ class LibraryPage(QWidget):
         summary_row.addWidget(self.refresh_button)
         layout.addLayout(summary_row)
 
+        filters = QHBoxLayout()
+        filters.addWidget(QLabel("Search:"))
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("Username or shortcode…")
+        self.search_box.setClearButtonEnabled(True)
+        filters.addWidget(self.search_box, 1)
+        filters.addWidget(QLabel("Type:"))
+        self.media_filter = QComboBox()
+        self.media_filter.addItem("All media", "all")
+        self.media_filter.addItem("Images", "image")
+        self.media_filter.addItem("Videos", "video")
+        self.media_filter.addItem("Mixed", "mixed")
+        filters.addWidget(self.media_filter)
+        filters.addWidget(QLabel("DTIV Collection:"))
+        self.collection_filter = QComboBox()
+        self.collection_filter.addItem("All Collections", None)
+        filters.addWidget(self.collection_filter)
+        filters.addWidget(QLabel("Sort:"))
+        self.sort_filter = QComboBox()
+        self.sort_filter.addItem("Newest archived", "newest")
+        self.sort_filter.addItem("Oldest archived", "oldest")
+        self.sort_filter.addItem("Username A–Z", "username")
+        filters.addWidget(self.sort_filter)
+        layout.addLayout(filters)
+        self.search_box.textChanged.connect(self._apply_filters)
+        self.media_filter.currentIndexChanged.connect(self._apply_filters)
+        self.collection_filter.currentIndexChanged.connect(self._apply_filters)
+        self.sort_filter.currentIndexChanged.connect(self._apply_filters)
+
         splitter = QSplitter(Qt.Horizontal)
         layout.addWidget(splitter, 1)
 
@@ -63,7 +96,7 @@ class LibraryPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setIconSize(QPixmap(72, 72).size())
         self.table.itemSelectionChanged.connect(self._selection_changed)
-        self.table.itemDoubleClicked.connect(lambda *_: self._open_folder())
+        self.table.itemDoubleClicked.connect(lambda *_: self._open_viewer())
         splitter.addWidget(self.table)
 
         detail = QWidget()
@@ -112,7 +145,23 @@ class LibraryPage(QWidget):
     def refresh(self):
         current_shortcode = self._selected_row().shortcode if self._selected_row() else None
         cleanup = self.service.cleanup_missing_items()
-        self.rows = self.service.list_items()
+        self.all_rows = self.service.list_items()
+        current_collection = self.collection_filter.currentData() if self.collection_filter.count() else None
+        collection_map = {}
+        for row in self.all_rows:
+            for cid, name in zip(row.dtiv_collection_ids, row.dtiv_collection_names):
+                collection_map[cid] = name
+        self.collection_filter.blockSignals(True)
+        self.collection_filter.clear()
+        self.collection_filter.addItem("All Collections", None)
+        selected_index = 0
+        for index, (cid, name) in enumerate(sorted(collection_map.items(), key=lambda item: item[1].lower()), start=1):
+            self.collection_filter.addItem(name, cid)
+            if cid == current_collection:
+                selected_index = index
+        self.collection_filter.setCurrentIndex(selected_index)
+        self.collection_filter.blockSignals(False)
+        self._apply_filters(render=False)
         self.table.setRowCount(len(self.rows))
         summary = f"{len(self.rows)} archived post{'s' if len(self.rows) != 1 else ''}"
         if cleanup.removed_items:
@@ -155,6 +204,54 @@ class LibraryPage(QWidget):
         if selected_index is not None:
             self.table.selectRow(selected_index)
         elif self.rows:
+            self.table.selectRow(0)
+        else:
+            self._show_empty()
+
+
+    def _apply_filters(self, *_, render: bool = True):
+        query = self.search_box.text().strip().lower() if hasattr(self, "search_box") else ""
+        media_filter = self.media_filter.currentData() if hasattr(self, "media_filter") else "all"
+        sort_by = self.sort_filter.currentData() if hasattr(self, "sort_filter") else "newest"
+        collection_id = self.collection_filter.currentData() if hasattr(self, "collection_filter") else None
+        rows = list(self.all_rows)
+        if query:
+            rows = [row for row in rows if query in row.username.lower() or query in row.shortcode.lower()]
+        if collection_id is not None:
+            rows = [row for row in rows if collection_id in row.dtiv_collection_ids]
+        if media_filter == "image":
+            rows = [row for row in rows if row.media_types and set(row.media_types) == {"image"}]
+        elif media_filter == "video":
+            rows = [row for row in rows if row.media_types and set(row.media_types) == {"video"}]
+        elif media_filter == "mixed":
+            rows = [row for row in rows if len(set(row.media_types)) > 1]
+        if sort_by == "oldest":
+            rows.sort(key=lambda row: row.archived_at)
+        elif sort_by == "username":
+            rows.sort(key=lambda row: (row.username.lower(), row.archived_at), reverse=False)
+        else:
+            rows.sort(key=lambda row: row.archived_at, reverse=True)
+        self.rows = rows
+        if render:
+            self._render_filtered_rows()
+
+    def _render_filtered_rows(self):
+        self.table.setRowCount(len(self.rows))
+        self.summary.setText(f"{len(self.rows)} archived post{'s' if len(self.rows) != 1 else ''} matched")
+        for row_index, row in enumerate(self.rows):
+            self.table.setRowHeight(row_index, 82)
+            preview_item = QTableWidgetItem()
+            thumb = self._thumbnail_for(row)
+            if thumb is not None:
+                preview_item.setIcon(QIcon(str(thumb)))
+            else:
+                preview_item.setText("VIDEO" if "video" in row.media_types else "MEDIA")
+                preview_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row_index, 0, preview_item)
+            values = [f"@{row.username}", row.media_summary, str(row.media_count), row.archived_at.replace("T", " "), row.shortcode]
+            for column, value in enumerate(values, start=1):
+                self.table.setItem(row_index, column, QTableWidgetItem(value))
+        if self.rows:
             self.table.selectRow(0)
         else:
             self._show_empty()
@@ -209,6 +306,23 @@ class LibraryPage(QWidget):
         self.open_folder_button.setEnabled(enabled)
         self.open_original_button.setEnabled(enabled)
         self.metadata_button.setEnabled(enabled)
+
+    def _open_viewer(self):
+        row = self._selected_row()
+        if row is None:
+            return
+        start_index = next(
+            (index for index, value in enumerate(self.rows) if value.post_id == row.post_id),
+            0,
+        )
+        dialog = MediaViewerDialog(
+            self.rows,
+            self.thumbnail_service.cache_root,
+            start_index,
+            self,
+            title="DTIV — Library Media Viewer",
+        )
+        dialog.exec()
 
     def _open_media(self):
         row = self._selected_row()

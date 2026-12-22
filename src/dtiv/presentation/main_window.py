@@ -22,9 +22,13 @@ from dtiv.application.thumbnail_service import ThumbnailService
 from dtiv.connectors.instagram_saved import InstagramSavedConnector
 from dtiv.infrastructure.ffmpeg import FFmpegInfo
 from dtiv.infrastructure.paths import AppPaths
+from dtiv.mobile.access import MobileAccessConfig
+from dtiv.mobile.server import MobileAccessServer
 from dtiv.presentation.pages.about import AboutPage
 from dtiv.presentation.pages.collections import CollectionsPage
 from dtiv.presentation.pages.downloader import DownloaderPage
+from dtiv.presentation.pages.explore_launcher import ExploreLauncherPage
+from dtiv.presentation.pages.dashboard import DashboardPage
 from dtiv.presentation.pages.library import LibraryPage
 from dtiv.presentation.pages.placeholder import PlaceholderPage
 from dtiv.presentation.pages.queue import QueuePage
@@ -34,7 +38,7 @@ from dtiv.presentation.icons import camera_icon
 
 
 class MainWindow(QMainWindow):
-    NAV = ["Dashboard", "Downloader", "Saved", "Collections", "Library", "Queue", "History", "Settings", "About"]
+    NAV = ["Dashboard", "Downloader", "Explore", "Saved", "Collections", "Library", "Queue", "History", "Settings", "About"]
 
     def __init__(
         self,
@@ -47,9 +51,11 @@ class MainWindow(QMainWindow):
         destination_service: DownloadDestinationService,
         paths: AppPaths,
         ffmpeg_info: FFmpegInfo,
+        mobile_config: MobileAccessConfig,
+        mobile_server: MobileAccessServer,
     ):
         super().__init__()
-        self.setWindowTitle("DataTech Instagram Vault — 0.1.0")
+        self.setWindowTitle("DataTech Instagram Vault — 0.2.0-test.4")
         self.setWindowIcon(camera_icon(64))
         self.resize(1280, 800)
 
@@ -103,7 +109,7 @@ class MainWindow(QMainWindow):
 
         thumbnail_service = ThumbnailService(paths.thumbnails, ffmpeg_info=ffmpeg_info)
         self.library_page = LibraryPage(library_service, thumbnail_service)
-        self.queue_controller = QueueController(queue_service)
+        self.queue_controller = QueueController(queue_service, paths.root / "settings.json")
         self.collections_page = CollectionsPage(
             collection_service,
             destination_service,
@@ -138,16 +144,18 @@ class MainWindow(QMainWindow):
             self.saved_page.refresh,
             self.queue_controller.enqueue,
         )
+        self.explore_page = ExploreLauncherPage(self)
 
         pages = [
-            PlaceholderPage("Dashboard", "O resumo operacional do Vault será implementado após os fluxos centrais da v0.1."),
+            DashboardPage(),
             self.downloader_page,
+            self.explore_page,
             self.saved_page,
             self.collections_page,
             self.library_page,
             self.queue_page,
             PlaceholderPage("History", "Histórico de downloads e erros classificados."),
-            SettingsPage(paths, ffmpeg_info, destination_service),
+            SettingsPage(paths, ffmpeg_info, destination_service, mobile_config, mobile_server),
             AboutPage(),
         ]
         for page in pages:
@@ -168,3 +176,5 @@ class MainWindow(QMainWindow):
             self.saved_page.refresh()
         elif self.NAV[index] == "Downloader":
             self.downloader_page.refresh_destination()
+        elif self.NAV[index] == "Explore":
+            self.explore_page.launch()

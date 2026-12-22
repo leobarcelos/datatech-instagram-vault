@@ -16,6 +16,7 @@ class AppPaths:
     logs: Path
     backups: Path
     staging: Path
+    reference_previews: Path
 
     @classmethod
     def discover(cls, root: Path | None = None) -> "AppPaths":
@@ -40,6 +41,7 @@ class AppPaths:
             logs=root / "Logs",
             backups=root / "Backups",
             staging=root / "Cache" / "staging",
+            reference_previews=root / "Reference Previews",
         )
 
     def ensure(self) -> None:
@@ -53,5 +55,6 @@ class AppPaths:
             self.logs,
             self.backups,
             self.staging,
+            self.reference_previews,
         ):
             path.mkdir(parents=True, exist_ok=True)

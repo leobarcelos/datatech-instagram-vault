@@ -12,6 +12,14 @@ class RemoteInstagramCollection:
 
 
 @dataclass(slots=True, frozen=True)
+class RemoteSavedMedia:
+    position: int
+    media_type: str
+    preview_url: str | None
+    media_url: str | None
+
+
+@dataclass(slots=True, frozen=True)
 class RemoteSavedPost:
     shortcode: str
     username: str
@@ -21,6 +29,7 @@ class RemoteSavedPost:
     media_type: str
     media_count: int
     collection_ids: tuple[str, ...] = field(default_factory=tuple)
+    media_items: tuple[RemoteSavedMedia, ...] = field(default_factory=tuple)
     published_at: datetime | None = None
 
 
