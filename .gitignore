@@ -1,3 +1,4 @@
+
 # Python
 __pycache__/
 *.py[cod]
@@ -28,11 +29,29 @@ Logs/
 Backups/
 *.sqlite
 *.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+*.log
 
 # Secrets / session data
 BrowserProfile/
 .cookies*
+cookies.txt
+cookies.json
 *.session
+*.session-journal
+.env
+.env.*
+!.env.example
+credentials.json
+secrets.json
+*.pem
+*.key
 
 # OS
 .DS_Store

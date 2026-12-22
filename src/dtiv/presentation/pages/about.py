@@ -66,8 +66,8 @@ class AboutPage(QWidget):
 
         credits = QLabel(
             "<b>Idealization, concept, product direction and requirements:</b> Leo Barcelos<br>"
-            "<b>Project:</b> DataTech Computing Solutions<br>"
-            "<b>Development:</b> DataTech Computing Solutions with OpenAI ChatGPT"
+            "<b>Project:</b> DataTech Labs<br>"
+            "<b>Development:</b> DataTech Labs with OpenAI ChatGPT"
         )
         credits.setWordWrap(True)
         credits.setTextFormat(Qt.RichText)

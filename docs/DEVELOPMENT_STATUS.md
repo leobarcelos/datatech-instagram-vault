@@ -9,7 +9,7 @@
 - Library with image/video thumbnails and FFmpeg support.
 - Local DTIV Collections with visual cards and direct Queue actions.
 - Instagram Saved indexing and Collections reconstruction.
-- Saved gallery with persistent 200-post incremental sync and 200-card local pages.
+- Saved gallery with persistent 50-post sync checkpoints and 50-card numbered local pages.
 - Save Reference without downloading original media, followed by later Queue/Library download.
 - Light-gray / black / neon-red visual system.
 - About/credits page and GitHub link.

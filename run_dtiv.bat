@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-title DataTech Instagram Vault - DTIV 0.1.0
+title DataTech Instagram Vault - DTIV 0.2.0-test.4
 
 set "VENV_PY=%CD%\.venv\Scripts\python.exe"
 set "SQLA_CHECK=%TEMP%\dtiv_sqlalchemy_check.txt"
@@ -9,7 +9,7 @@ set "EXTRACTOR_REPAIR_ATTEMPTED=0"
 
 
 echo ============================================================
-echo  DataTech Instagram Vault - DTIV 0.1.0
+echo  DataTech Instagram Vault - DTIV 0.2.0-test.4
 echo ============================================================
 echo.
 
@@ -74,7 +74,7 @@ goto :install_project
 
 :ensure_project
 echo [DTIV] Verificando ambiente...
-"%VENV_PY%" -c "import dtiv, PySide6, alembic, pydantic, PIL, requests, gallery_dl, yt_dlp, imageio_ffmpeg" >nul 2>&1
+"%VENV_PY%" -c "import dtiv, PySide6, alembic, pydantic, PIL, requests, gallery_dl, yt_dlp, imageio_ffmpeg, fastapi, uvicorn" >nul 2>&1
 if errorlevel 1 goto :install_project
 
 goto :check_sqlalchemy

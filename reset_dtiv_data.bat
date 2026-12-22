@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-title DTIV 0.1.0 - Reset local data
+title DTIV 0.2.0-test.4 - Reset local data
 
 set "DTIV_DATA=%LOCALAPPDATA%\DataTech\DTIV"
 
@@ -54,7 +54,7 @@ echo.
 echo ============================================================
 echo  RESET COMPLETE
 
-echo  Launch run_dtiv.bat to start DTIV 0.1.0 with a clean archive.
+echo  Launch run_dtiv.bat to start DTIV 0.2.0-test.4 with a clean archive.
 echo ============================================================
 echo.
 pause

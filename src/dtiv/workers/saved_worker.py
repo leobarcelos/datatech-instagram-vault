@@ -16,7 +16,7 @@ class SavedSyncWorker(QObject):
         connector: InstagramSavedConnector,
         service: SavedService,
         *,
-        batch_size: int = 200,
+        batch_size: int = 50,
         start_cursor: str | None = None,
     ):
         super().__init__()

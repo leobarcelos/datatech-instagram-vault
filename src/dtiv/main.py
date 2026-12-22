@@ -18,6 +18,8 @@ from dtiv.connectors.ytdlp import YtDlpExtractor
 from dtiv.infrastructure.database import Database
 from dtiv.infrastructure.ffmpeg import FFmpegLocator
 from dtiv.infrastructure.paths import AppPaths
+from dtiv.mobile.access import MobileAccessConfig
+from dtiv.mobile.server import MobileAccessServer
 from dtiv.presentation.main_window import MainWindow
 from dtiv.presentation.icons import camera_icon
 from dtiv.presentation.style import DTIV_STYLESHEET
@@ -38,7 +40,14 @@ def build_services():
     saved_connector = InstagramSavedConnector(session)
     destinations = DownloadDestinationService(paths)
     ffmpeg = FFmpegLocator.discover()
-    return archive, library, queue, collections, saved, saved_connector, destinations, paths, ffmpeg
+    mobile_config = MobileAccessConfig(paths)
+    mobile_server = MobileAccessServer(mobile_config, saved, collections, library, queue, paths)
+    if mobile_config.enabled():
+        mobile_server.start()
+    return (
+        archive, library, queue, collections, saved, saved_connector, destinations,
+        paths, ffmpeg, mobile_config, mobile_server,
+    )
 
 
 def main() -> int:
@@ -46,8 +55,15 @@ def main() -> int:
     app.setApplicationName("DataTech Instagram Vault")
     app.setWindowIcon(camera_icon(64))
     app.setStyleSheet(DTIV_STYLESHEET)
-    archive, library, queue, collections, saved, saved_connector, destinations, paths, ffmpeg = build_services()
-    window = MainWindow(archive, library, queue, collections, saved, saved_connector, destinations, paths, ffmpeg)
+    (
+        archive, library, queue, collections, saved, saved_connector, destinations,
+        paths, ffmpeg, mobile_config, mobile_server,
+    ) = build_services()
+    app.aboutToQuit.connect(mobile_server.stop)
+    window = MainWindow(
+        archive, library, queue, collections, saved, saved_connector, destinations,
+        paths, ffmpeg, mobile_config, mobile_server,
+    )
     window.show()
     return app.exec()
 

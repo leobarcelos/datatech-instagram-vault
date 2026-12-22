@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
+    QComboBox,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
 from dtiv.application.collection_service import CollectionError, CollectionPostRow, CollectionRow, CollectionService
 from dtiv.application.download_destination import DownloadDestinationService
 from dtiv.application.thumbnail_service import ThumbnailService
+from dtiv.presentation.saved_preview import SavedPreviewDialog
 
 
 class CollectionsPage(QWidget):
@@ -49,6 +52,7 @@ class CollectionsPage(QWidget):
         self.thumbnail_root.mkdir(parents=True, exist_ok=True)
         self.collections: list[CollectionRow] = []
         self.post_rows: list[CollectionPostRow] = []
+        self._all_post_rows: list[CollectionPostRow] = []
         self._network = QNetworkAccessManager(self)
         self._network.finished.connect(self._thumbnail_finished)
         self._pending_replies: dict[QNetworkReply, QListWidgetItem] = {}
@@ -96,6 +100,20 @@ class CollectionsPage(QWidget):
         self.collection_summary.setObjectName("summaryText")
         right.addWidget(self.collection_summary)
 
+        filters = QHBoxLayout()
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("Search username or shortcode…")
+        self.media_filter = QComboBox()
+        for label, value in (("All media", "all"), ("Images", "image"), ("Videos / Reels", "video"), ("Carousels", "carousel")):
+            self.media_filter.addItem(label, value)
+        self.archive_filter = QComboBox()
+        for label, value in (("All states", "all"), ("Saved only", "saved"), ("Archived only", "archived")):
+            self.archive_filter.addItem(label, value)
+        filters.addWidget(self.search_box, 1)
+        filters.addWidget(self.media_filter)
+        filters.addWidget(self.archive_filter)
+        right.addLayout(filters)
+
         self.grid = QListWidget()
         self.grid.setObjectName("collectionGrid")
         self.grid.setViewMode(QListWidget.IconMode)
@@ -133,6 +151,10 @@ class CollectionsPage(QWidget):
         self.clear_button.clicked.connect(self.grid.clearSelection)
         self.download_button.clicked.connect(self._download_selected)
         self.download_to_button.clicked.connect(self._download_selected_to)
+        self.grid.itemDoubleClicked.connect(self._open_preview)
+        self.search_box.textChanged.connect(self._apply_post_filters)
+        self.media_filter.currentIndexChanged.connect(self._apply_post_filters)
+        self.archive_filter.currentIndexChanged.connect(self._apply_post_filters)
 
         self.refresh()
 
@@ -171,7 +193,8 @@ class CollectionsPage(QWidget):
         self._pending_replies.clear()
         self.grid.clear()
 
-        self.post_rows = self.service.list_posts_for_collection(collection.id) if collection else []
+        self._all_post_rows = self.service.list_posts_for_collection(collection.id) if collection else []
+        self._apply_post_filters(render=False)
         for post in self.post_rows:
             kind = "Carousel" if post.media_type == "carousel" else post.media_type.title()
             state = "ARCHIVED" if post.archived else "SAVED"
@@ -195,6 +218,54 @@ class CollectionsPage(QWidget):
         else:
             self.collection_title.setText("Create a DTIV Collection to begin")
             self.collection_summary.setText("Add posts from Saved → Add to Collection…")
+
+    def _apply_post_filters(self, *_args, render: bool = True):
+        query = self.search_box.text().strip().lower() if hasattr(self, "search_box") else ""
+        media = self.media_filter.currentData() if hasattr(self, "media_filter") else "all"
+        archive = self.archive_filter.currentData() if hasattr(self, "archive_filter") else "all"
+        rows = []
+        for post in self._all_post_rows:
+            if query and query not in post.username.lower() and query not in post.shortcode.lower():
+                continue
+            if media == "image" and post.media_type != "image":
+                continue
+            if media == "video" and post.media_type not in {"video", "reel"}:
+                continue
+            if media == "carousel" and post.media_type != "carousel":
+                continue
+            if archive == "saved" and post.archived:
+                continue
+            if archive == "archived" and not post.archived:
+                continue
+            rows.append(post)
+        self.post_rows = rows
+        if render:
+            self._rerender_filtered_posts()
+
+    def _rerender_filtered_posts(self):
+        for reply in list(self._pending_replies):
+            reply.abort()
+        self._pending_replies.clear()
+        self.grid.clear()
+        for post in self.post_rows:
+            kind = "Carousel" if post.media_type == "carousel" else post.media_type.title()
+            state = "ARCHIVED" if post.archived else "SAVED"
+            text = f"@{post.username}\n{kind} · {post.media_count}\n[{state}]"
+            item = QListWidgetItem(text)
+            item.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
+            item.setData(self.ROLE_POST_ID, post.post_id)
+            item.setData(self.ROLE_PERMALINK, post.permalink)
+            item.setData(self.ROLE_ARCHIVED, post.archived)
+            item.setData(self.ROLE_SHORTCODE, post.shortcode)
+            self.grid.addItem(item)
+            self._load_thumbnail(item, post)
+        collection = self._current_collection()
+        if collection:
+            archived = sum(1 for row in self.post_rows if row.archived)
+            pending = len(self.post_rows) - archived
+            suffix = f" · filtered from {len(self._all_post_rows)}" if len(self.post_rows) != len(self._all_post_rows) else ""
+            self.collection_summary.setText(f"{len(self.post_rows)} post(s) · {pending} ready to download · {archived} archived{suffix}")
+        self._update_buttons()
 
     def _load_thumbnail(self, item: QListWidgetItem, post: CollectionPostRow):
         cache = self.thumbnail_root / f"{post.shortcode}.jpg"
@@ -247,6 +318,22 @@ class CollectionsPage(QWidget):
         pixmap = QPixmap(176, 176)
         pixmap.fill(Qt.transparent)
         return QIcon(pixmap)
+
+    def _open_preview(self, item: QListWidgetItem):
+        post_id = int(item.data(self.ROLE_POST_ID))
+        start_index = next(
+            (index for index, row in enumerate(self.post_rows) if row.post_id == post_id),
+            0,
+        )
+        dialog = SavedPreviewDialog(
+            self.post_rows,
+            self.thumbnail_root,
+            start_index,
+            self,
+            fallback_cache_roots=[self.thumbnail_root.parent / "saved"],
+        )
+        dialog.setWindowTitle("DTIV — Collection Preview")
+        dialog.exec()
 
     def _selected_post_ids(self) -> list[int]:
         return [int(item.data(self.ROLE_POST_ID)) for item in self.grid.selectedItems()]

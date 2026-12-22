@@ -338,5 +338,68 @@ QToolTip {{
 }}
 """
 
+# Saved preview/lightbox (v0.1.1)
+PREVIEW_QSS = r"""
+QDialog#savedPreviewDialog {
+    background: #F3F3F3;
+}
+QWidget#previewCanvas {
+    background: #FFFFFF;
+    border: 1px solid #D8D8D8;
+    border-radius: 12px;
+}
+QScrollArea#previewScroll {
+    background: #F3F3F3;
+    border: none;
+}
+QLabel#previewIdentity {
+    color: #111111;
+    font-size: 15px;
+    font-weight: 700;
+}
+QLabel#previewCaption {
+    color: #303030;
+    background: #FFFFFF;
+    border: 1px solid #E0E0E0;
+    border-radius: 8px;
+    padding: 10px;
+}
+"""
+
+DASHBOARD_QSS = r"""
+QScrollArea#dashboardScroll, QWidget#dashboardContent {
+    background-color: transparent;
+    border: none;
+}
+QFrame#versionCard {
+    background-color: #FFFFFF;
+    border: 1px solid #D0D0D0;
+    border-radius: 12px;
+}
+QFrame#versionCard QLabel {
+    background-color: #FFFFFF;
+}
+QLabel#versionHeading {
+    color: #111111;
+    font-size: 18px;
+    font-weight: 700;
+}
+QLabel#versionBadge {
+    background-color: #FFE3EA;
+    color: #111111;
+    border: 1px solid #FF1744;
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 700;
+}
+QLabel#versionBullet {
+    color: #222222;
+    font-size: 14px;
+}
+"""
+
+DTIV_STYLESHEET += PREVIEW_QSS + DASHBOARD_QSS
+
 # Compatibility alias for code or external notes from dev.12 and earlier.
 DEV_STYLESHEET = DTIV_STYLESHEET

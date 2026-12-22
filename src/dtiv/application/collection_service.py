@@ -6,6 +6,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
+from dtiv.application.media_view import MediaViewItem
 from dtiv.infrastructure.database import Database
 from dtiv.infrastructure.models import DtivCollection, Post, SavedItem, post_dtiv_collection, utcnow
 
@@ -32,6 +33,7 @@ class CollectionPostRow:
     preview_url: str | None
     media_type: str
     first_media_path: str | None
+    media_items: tuple[MediaViewItem, ...]
 
 
 class CollectionService:
@@ -99,6 +101,41 @@ class CollectionService:
                 return
             session.delete(collection)
 
+    @staticmethod
+    def _viewer_media(post: Post) -> tuple[MediaViewItem, ...]:
+        local_media = sorted(post.media, key=lambda value: value.position)
+        if local_media:
+            return tuple(
+                MediaViewItem(
+                    position=value.position,
+                    media_type=value.media_type,
+                    local_path=value.local_path,
+                )
+                for value in local_media
+            )
+        remote_media = sorted(post.remote_media, key=lambda value: value.position)
+        if remote_media:
+            return tuple(
+                MediaViewItem(
+                    position=value.position,
+                    media_type=value.media_type,
+                    preview_url=value.preview_url,
+                    media_url=value.media_url,
+                )
+                for value in remote_media
+            )
+        if post.saved_item is not None and post.saved_item.preview_url:
+            return (
+                MediaViewItem(
+                    position=1,
+                    media_type=(
+                        "video" if post.saved_item.remote_media_type in {"video", "reel"} else "image"
+                    ),
+                    preview_url=post.saved_item.preview_url,
+                ),
+            )
+        return ()
+
     def list_known_posts(self) -> list[CollectionPostRow]:
         """Return posts that are either Saved references or already archived.
 
@@ -108,7 +145,11 @@ class CollectionService:
             posts = session.scalars(
                 select(Post)
                 .outerjoin(SavedItem, SavedItem.post_id == Post.id)
-                .options(selectinload(Post.media), selectinload(Post.saved_item))
+                .options(
+                    selectinload(Post.media),
+                    selectinload(Post.saved_item),
+                    selectinload(Post.remote_media),
+                )
                 .where((Post.archived.is_(True)) | (SavedItem.status == "SAVED"))
                 .order_by(Post.username.collate("NOCASE"), Post.shortcode)
             ).unique().all()
@@ -137,6 +178,7 @@ class CollectionService:
                         preview_url=post.saved_item.preview_url if post.saved_item is not None else None,
                         media_type=media_type,
                         first_media_path=ordered_media[0].local_path if ordered_media else None,
+                        media_items=self._viewer_media(post),
                     )
                 )
             return result
@@ -149,7 +191,11 @@ class CollectionService:
                 select(Post)
                 .join(post_dtiv_collection, post_dtiv_collection.c.post_id == Post.id)
                 .outerjoin(SavedItem, SavedItem.post_id == Post.id)
-                .options(selectinload(Post.media), selectinload(Post.saved_item))
+                .options(
+                    selectinload(Post.media),
+                    selectinload(Post.saved_item),
+                    selectinload(Post.remote_media),
+                )
                 .where(post_dtiv_collection.c.collection_id == collection_id)
                 .order_by(Post.username.collate("NOCASE"), Post.shortcode)
             ).unique().all()
@@ -178,6 +224,7 @@ class CollectionService:
                         preview_url=post.saved_item.preview_url if post.saved_item is not None else None,
                         media_type=media_type,
                         first_media_path=ordered_media[0].local_path if ordered_media else None,
+                        media_items=self._viewer_media(post),
                     )
                 )
             return result

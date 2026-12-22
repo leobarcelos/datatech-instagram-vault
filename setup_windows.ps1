@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-Write-Host "DTIV 0.1.0 setup" -ForegroundColor Cyan
+Write-Host "DTIV 0.2.0-test.4 setup" -ForegroundColor Cyan
 
 function Find-CompatiblePython {
     if (Get-Command py -ErrorAction SilentlyContinue) {
